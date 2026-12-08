@@ -1,0 +1,25 @@
+# Downloaded raw archive duplicate (installed cleanly under .agents/skills/pixelcore/)
+pixelcore-0.2.0/
+
+# Obsidian per-user ephemeral window state (prevents merge conflicts between teammates)
+jod/.obsidian/workspace.json
+jod/.obsidian/workspace-mobile.json
+jod/.obsidian/cache
+
+# Roblox Studio temporary & lock files
+*.rbxl.lock
+*.rbxlx.lock
+*.rbxl.bak
+*.rbxlx.bak
+
+# Pixelcore runtime state & caches
+pixelcore-lab/.px-clock.json
+pixelcore-lab/.px-server*
+
+# OS & Editor noise
+.DS_Store
+Thumbs.db
+desktop.ini
+*.log
+*.tmp
+node_modules/
