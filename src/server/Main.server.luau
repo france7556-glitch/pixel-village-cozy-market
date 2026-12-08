@@ -1,10 +1,10 @@
 --!strict
 --[[
 	Main.server.luau
-	Server entry point for Pixel Village: Cozy Market [2D] (Phase 0 Tech Spike).
+	Server entry point for Pixel Village: Cozy Market [2D] (Phase 1 — Core Cozy Farm, Fishing, Shops & Save).
 	- Enforces Pure 2D mode: Players.CharacterAutoLoads = false
-	- Boots PlotService, MovementService, WorldTimeService
-	- Handles server-validated ActionRequests (HomeTeleport, ToggleRain, AdvanceTime, InteractTile)
+	- Boots DataService, PlotService, MovementService, WorldTimeService, FarmService, ShopService, FishingService
+	- Handles all server-validated ActionRequests with rate limiting & proximity checks
 ]]
 
 local Players = game:GetService("Players")
@@ -19,14 +19,22 @@ local NetProtocol = require(Shared.Net.NetProtocol)
 local OverworldSpring = require(Shared.Maps.OverworldSpring)
 
 local Services = script.Parent:WaitForChild("Services")
+local DataServiceModule = require(Services:WaitForChild("DataService"))
 local PlotServiceModule = require(Services:WaitForChild("PlotService"))
 local MovementServiceModule = require(Services:WaitForChild("MovementService"))
 local WorldTimeServiceModule = require(Services:WaitForChild("WorldTimeService"))
+local FarmServiceModule = require(Services:WaitForChild("FarmService"))
+local ShopServiceModule = require(Services:WaitForChild("ShopService"))
+local FishingServiceModule = require(Services:WaitForChild("FishingService"))
 
 local remotes = NetProtocol.ensureServerRemotes()
+local dataService = DataServiceModule.new(remotes.WorldState)
 local plotService = PlotServiceModule.new(remotes.PlotSync)
 local movementService = MovementServiceModule.new(remotes.MoveUnreliable, remotes.WorldState)
 local worldTimeService = WorldTimeServiceModule.new(remotes.WorldState)
+local farmService = FarmServiceModule.new(dataService, plotService, worldTimeService, remotes.PlotSync, remotes.WorldState)
+local shopService = ShopServiceModule.new(dataService, farmService, plotService, remotes.WorldState)
+local fishingService = FishingServiceModule.new(dataService, movementService, worldTimeService, remotes.WorldState)
 
 -- Per-player rate limiters & ready flags
 local lastActionClock: { [Player]: number } = {}
@@ -55,85 +63,137 @@ end
 
 local function onPlayerAdded(player: Player)
 	local record = plotService:registerPlayer(player)
+	dataService:loadProfile(player, record.plotId)
 	local spawnX, spawnY = plotService:getSpawnWorldPos(player)
 	movementService:addPlayer(player, record.netKey, spawnX, spawnY)
 	worldTimeService:sendToPlayer(player)
+	if record.plotId then
+		farmService:broadcastPlotFarm(record.plotId)
+	end
 end
 
 local function onPlayerRemoving(player: Player)
+	local rec = plotService:getRecord(player)
+	local freedPlotId = if rec then rec.plotId else nil
+
 	lastActionClock[player] = nil
 	lastHomeTeleportClock[player] = nil
 	sentWelcomePlotToast[player] = nil
+
+	fishingService:removePlayer(player)
+	dataService:unloadProfile(player)
 	movementService:removePlayer(player)
 	plotService:unregisterPlayer(player)
+
+	if freedPlotId then
+		farmService:broadcastPlotFarm(freedPlotId)
+	end
 end
 
-local function resolveInteractableFeedback(player: Player, tx: number, ty: number): (string?, { [string]: any }?)
-	-- 1. Check global OverworldSpring interactables (shops, fountain, market stalls, fishing, hooks)
+local function isNearTile(player: Player, tx: number, ty: number, maxDist: number): boolean
+	local px, py = movementService:getPosition(player)
+	if not px or not py then
+		return false
+	end
+	local distSq = (px - (tx - 0.5)) ^ 2 + (py - (ty - 0.5)) ^ 2
+	return distSq <= maxDist * maxDist
+end
+
+local function handleSmartInteract(player: Player, tx: number, ty: number)
+	-- 1. Try harvesting a mature crop on the player's own plot first!
+	if farmService:harvestTile(player, tx, ty) then
+		return
+	end
+
+	-- 2. Check global OverworldSpring interactables (shops, town board, fountain, fishing, hooks)
 	local bestDef: OverworldSpring.InteractableDef? = nil
 	local bestDistSq = 999
 	for _, def in ipairs(OverworldSpring.Interactables) do
 		local dx = def.tileX - tx
 		local dy = def.tileY - ty
 		local dSq = dx * dx + dy * dy
-		if dSq <= 2.25 and dSq < bestDistSq then
+		if dSq <= 2.5 and dSq < bestDistSq then
 			bestDistSq = dSq
 			bestDef = def
 		end
 	end
 
 	if bestDef then
-		if bestDef.kind == "Hook" then
-			return "prompt.coming_soon", { nameKey = bestDef.labelKey }
+		if bestDef.id == "shop_general" then
+			dataService:syncProfileToClient(player)
+			remotes.WorldState:FireClient(player, "OpenUI", { kind = "GeneralStore" })
+			return
+		elseif bestDef.id == "shop_carpenter" then
+			dataService:syncProfileToClient(player)
+			remotes.WorldState:FireClient(player, "OpenUI", { kind = "Carpenter" })
+			return
+		elseif bestDef.id == "town_board" then
+			dataService:syncProfileToClient(player)
+			remotes.WorldState:FireClient(player, "OpenUI", { kind = "TownBoard" })
+			return
+		elseif bestDef.kind == "Fishing" then
+			fishingService:startCast(player)
+			return
+		elseif bestDef.kind == "Hook" then
+			remotes.WorldState:FireClient(player, "Toast", {
+				key = "prompt.coming_soon",
+				params = { nameKey = bestDef.labelKey },
+			})
+			return
 		end
 		local stallIdStr = string.match(bestDef.id, "^market_stall_(%d+)$")
 		if stallIdStr then
-			return "toast.phase0_interact", { labelKey = bestDef.labelKey, id = tonumber(stallIdStr) or 1 }
+			-- Phase 1: Town Square Stalls also allow quick-selling until Phase 2 P2P listings arrive
+			dataService:syncProfileToClient(player)
+			remotes.WorldState:FireClient(player, "OpenUI", { kind = "Roadside" })
+			return
 		end
-		return "toast.phase0_interact", { labelKey = bestDef.labelKey }
+		remotes.WorldState:FireClient(player, "Toast", {
+			key = "toast.phase0_interact",
+			params = { labelKey = bestDef.labelKey },
+		})
+		return
 	end
 
-	-- 2. Check plot-specific interactables (starter crops, roadside stall, sign, shared gate, backyard hook)
+	-- 3. Check plot-specific interactables (roadside stall, sign, shared gate, backyard hook)
 	local plot = OverworldSpring.GetPlotAtTile(tx, ty)
 	if plot then
-		for _, cropTile in ipairs(plot.starterCropTiles) do
-			if cropTile.x == tx and cropTile.y == ty then
-				return "toast.phase0_interact", { labelKey = "prompt.harvest" }
-			end
-		end
 		if (tx == plot.stallTile.x or tx == plot.stallTile.x + 1) and ty == plot.stallTile.y then
-			return "toast.phase0_interact", { labelKey = "plot.roadside_stall" }
+			dataService:syncProfileToClient(player)
+			remotes.WorldState:FireClient(player, "OpenUI", { kind = "Roadside" })
+			return
 		end
 		if tx == plot.signTile.x and ty == plot.signTile.y then
 			local owner = plotService:getPlotOwner(plot.id)
 			if owner and owner.player == player then
-				return "toast.phase0_interact", { labelKey = "plot.your_farm", id = plot.id }
+				remotes.WorldState:FireClient(player, "Toast", { key = "plot.your_farm", params = { id = plot.id } })
 			elseif owner then
-				return "toast.phase0_interact", { labelKey = "plot.owner_sign", ownerName = owner.displayName }
+				remotes.WorldState:FireClient(player, "Toast", { key = "plot.owner_sign", params = { name = owner.displayName } })
 			else
-				return "toast.phase0_interact", { labelKey = "plot.for_sale" }
+				remotes.WorldState:FireClient(player, "Toast", { key = "plot.for_sale" })
 			end
+			return
 		end
 		for _, gate in ipairs(plot.sharedGateTiles) do
 			if gate.x == tx and gate.y == ty then
-				return "toast.phase0_interact", { labelKey = "plot.shared_gate" }
+				remotes.WorldState:FireClient(player, "Toast", { key = "plot.shared_gate" })
+				return
 			end
 		end
 		if tx == plot.backyardHookTile.x and ty == plot.backyardHookTile.y then
-			return "prompt.coming_soon", { nameKey = "hook.backyard_tier3" }
+			remotes.WorldState:FireClient(player, "Toast", {
+				key = "prompt.coming_soon",
+				params = { nameKey = "hook.backyard_tier3" },
+			})
+			return
 		end
 	end
 
-	-- 3. Fallback generic interactable tile (e.g. shallow river water, house door)
-	if OverworldSpring.IsInteractable(tx, ty) then
-		local tileId = OverworldSpring.GetTile(tx, ty)
-		if tileId == OverworldSpring.TileIds.WaterShallow then
-			return "toast.phase0_interact", { labelKey = "prompt.fish" }
-		end
-		return "toast.phase0_interact", { labelKey = "prompt.interact" }
+	-- 4. Shallow river / ocean water -> start fishing!
+	local tileId = OverworldSpring.GetTile(tx, ty)
+	if tileId == OverworldSpring.TileIds.WaterShallow or tileId == OverworldSpring.TileIds.PierWood then
+		fishingService:startCast(player)
 	end
-
-	return nil, nil
 end
 
 remotes.ActionRequest.OnServerEvent:Connect(function(player: Player, actionName: any, payload: any)
@@ -149,14 +209,16 @@ remotes.ActionRequest.OnServerEvent:Connect(function(player: Player, actionName:
 		plotService:sendToPlayer(player)
 		movementService:sendPositionToPlayer(player)
 		worldTimeService:sendToPlayer(player)
+		farmService:sendAllFarmsToPlayer(player)
+		dataService:syncProfileToClient(player)
 		sendPlotAssignedToast(player)
 		return
 	end
 
-	-- Basic anti-spam rate limit (150ms)
+	-- Basic anti-spam rate limit (120ms)
 	local now = os.clock()
 	local prev = lastActionClock[player] or 0
-	if now - prev < 0.15 then
+	if now - prev < 0.12 then
 		return
 	end
 	lastActionClock[player] = now
@@ -169,9 +231,7 @@ remotes.ActionRequest.OnServerEvent:Connect(function(player: Player, actionName:
 		lastHomeTeleportClock[player] = now
 		local spawnX, spawnY = plotService:getSpawnWorldPos(player)
 		movementService:teleportPlayer(player, spawnX, spawnY)
-		remotes.WorldState:FireClient(player, "Toast", {
-			key = "toast.teleported_home",
-		})
+		remotes.WorldState:FireClient(player, "Toast", { key = "toast.teleported_home" })
 	elseif actionName == "ToggleRain" then
 		local isRaining = worldTimeService:toggleRain()
 		remotes.WorldState:FireAllClients("Toast", {
@@ -180,37 +240,81 @@ remotes.ActionRequest.OnServerEvent:Connect(function(player: Player, actionName:
 	elseif actionName == "AdvanceTime" then
 		worldTimeService:advancePhase()
 	elseif actionName == "InteractTile" then
-		if typeof(payload) ~= "table" then
+		if typeof(payload) ~= "table" or typeof(payload.tx) ~= "number" or typeof(payload.ty) ~= "number" then
 			return
 		end
-		local tx = payload.tx
-		local ty = payload.ty
-		if typeof(tx) ~= "number" or typeof(ty) ~= "number" then
-			return
-		end
-		tx = math.floor(tx)
-		ty = math.floor(ty)
+		local tx = math.floor(payload.tx)
+		local ty = math.floor(payload.ty)
 		if tx < 1 or tx > OverworldSpring.Width or ty < 1 or ty > OverworldSpring.Height then
 			return
 		end
-
-		-- Authoritative proximity check on Server
-		local px, py = movementService:getPosition(player)
-		if not px or not py then
+		if not isNearTile(player, tx, ty, 4.5) then
 			return
 		end
-		local distSq = (px - (tx - 0.5)) ^ 2 + (py - (ty - 0.5)) ^ 2
-		if distSq > 4.2 * 4.2 then
+		handleSmartInteract(player, tx, ty)
+	elseif actionName == "TillTile" then
+		if typeof(payload) ~= "table" or typeof(payload.tx) ~= "number" or typeof(payload.ty) ~= "number" then
 			return
 		end
-
-		local toastKey, toastParams = resolveInteractableFeedback(player, tx, ty)
-		if toastKey then
-			remotes.WorldState:FireClient(player, "Toast", {
-				key = toastKey,
-				params = toastParams,
-			})
+		local tx, ty = math.floor(payload.tx), math.floor(payload.ty)
+		if isNearTile(player, tx, ty, 4.5) then
+			farmService:tillTile(player, tx, ty)
 		end
+	elseif actionName == "PlantSeed" then
+		if typeof(payload) ~= "table" or typeof(payload.tx) ~= "number" or typeof(payload.ty) ~= "number" or typeof(payload.seedId) ~= "number" then
+			return
+		end
+		local tx, ty = math.floor(payload.tx), math.floor(payload.ty)
+		if isNearTile(player, tx, ty, 4.5) then
+			farmService:plantSeed(player, tx, ty, math.floor(payload.seedId))
+		end
+	elseif actionName == "WaterTile" then
+		if typeof(payload) ~= "table" or typeof(payload.tx) ~= "number" or typeof(payload.ty) ~= "number" then
+			return
+		end
+		local tx, ty = math.floor(payload.tx), math.floor(payload.ty)
+		if isNearTile(player, tx, ty, 4.5) then
+			farmService:waterTile(player, tx, ty)
+		end
+	elseif actionName == "HarvestTile" then
+		if typeof(payload) ~= "table" or typeof(payload.tx) ~= "number" or typeof(payload.ty) ~= "number" then
+			return
+		end
+		local tx, ty = math.floor(payload.tx), math.floor(payload.ty)
+		if isNearTile(player, tx, ty, 4.5) then
+			farmService:harvestTile(player, tx, ty)
+		end
+	elseif actionName == "BuySeed" then
+		if typeof(payload) ~= "table" or typeof(payload.seedId) ~= "number" then
+			return
+		end
+		local qty = if typeof(payload.qty) == "number" then math.floor(payload.qty) else 1
+		shopService:buySeed(player, math.floor(payload.seedId), qty)
+	elseif actionName == "SellItem" then
+		if typeof(payload) ~= "table" or typeof(payload.invKey) ~= "number" then
+			return
+		end
+		local qty = if typeof(payload.qty) == "number" then math.floor(payload.qty) else nil
+		shopService:sellItem(player, math.floor(payload.invKey), qty)
+	elseif actionName == "SellAllProduce" then
+		shopService:sellAllProduce(player)
+	elseif actionName == "DeliverOrder" then
+		if typeof(payload) ~= "table" or typeof(payload.orderIdx) ~= "number" then
+			return
+		end
+		shopService:deliverOrder(player, math.floor(payload.orderIdx))
+	elseif actionName == "PurchaseUpgrade" then
+		if typeof(payload) ~= "table" or typeof(payload.kind) ~= "string" then
+			return
+		end
+		shopService:purchaseUpgrade(player, payload.kind)
+	elseif actionName == "StartFishing" then
+		fishingService:startCast(player)
+	elseif actionName == "FinishFishing" then
+		if typeof(payload) ~= "table" or typeof(payload.sessionId) ~= "number" or typeof(payload.success) ~= "boolean" then
+			return
+		end
+		fishingService:finishCast(player, math.floor(payload.sessionId), payload.success)
 	end
 end)
 
@@ -218,6 +322,7 @@ Players.PlayerAdded:Connect(onPlayerAdded)
 Players.PlayerRemoving:Connect(onPlayerRemoving)
 
 -- Boot services
+dataService:start()
 worldTimeService:start()
 movementService:start()
 

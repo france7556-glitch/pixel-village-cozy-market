@@ -17,6 +17,28 @@ status: active
 
 ---
 
+## 2026-12-09 (Part 6) — Phase 1 เสร็จสมบูรณ์ & ผ่าน Live Playtest (0 Errors, 60–239 FPS)
+
+- **เป้าหมายที่ส่งมอบครบ 100% (11 โมดูล Luau `--!strict` — 6 ไฟล์ใหม่ + 5 ไฟล์อัปเดต):**
+  1. **Data & Bilingual (`src/shared/Data/`):**
+     - `ItemRegistry.luau`: Immutable `uint16` Registry ครบ **พืช 10 ชนิด** (3 Speed Tiers: 25วิ–3ชม., Multi-Harvest สตรอว์เบอร์รี/มะเขือเทศ/เบอร์รีโบราณ), **ปลา 7 ชนิด** (โบนัสกลางคืน/ฝน), **Mutation Flags** (`Golden` 2.2x / `Giant` 2.5x / `Rainbow` 4.0x), และราคาอัปเกรด (`PlotTier2 = 500 G`, `HouseLv2 = 1,200 G`)
+     - `Localization.luau`: เพิ่มคีย์แปล **TH / EN** กว่า 184 บรรทัดครอบคลุมทุกพืช ปลา ร้านค้า เครื่องมือ และมินิเกม
+  2. **Authoritative Server Services (`src/server/Services/` + `Main.server.luau`):**
+     - `DataService.luau`: ProfileStore-pattern session locking (`DataStoreService:UpdateAsync`), `SchemaVersion = 1`, `Reconcile()`, Plot-Local sparse coordinates (`tostring(localY * 16 + localX)`), per-player atomic mutex, Auto-save 90วิ + `BindToClose`, และ In-Memory Fallback อัตโนมัติเมื่อ Studio ปิด API Services; เริ่มเกมด้วย 30s Hook (`50 G`, `5× Turnip Seeds`, และ 3 หัวไชเท้าสุกพร้อมเก็บ)
+     - `FarmService.luau`: Zero-Tick Timestamp growth (รดน้ำ/ฝนตกเร่งโต **+35%**), Plot Tier 1 (`10×10`) → Tier 2 (`16×14`), `TillTile`/`PlantSeed`/`WaterTile`/`HarvestTile`, สุ่มกลายพันธุ์, Multi-Harvest regrow, และ **Neighbor Watering** (Cap 10/วัน + `+1 ★ Star Stamp`)
+     - `ShopService.luau`: 4 Outdoor Booths — **General Store** (ซื้อ 1×/5× + ขาย + Daily Hot Item `+40%`), **Roadside Stall** (ขายด่วนหน้าบ้าน), **Carpenter** (ขยายแปลง Tier 2 / อัปบ้าน Lv.2), **Town Board** (3 Daily Orders รับ Gold + `★`)
+     - `FishingService.luau`: ตรวจระยะริมแม่น้ำ/ท่าตกปลา, สุ่มปลา 7 ชนิดตามเวลาและฝน, Anti-cheat session & min reel time `1.2s`
+     - `WorldTimeService.luau`: เพิ่ม `getIsRaining()` และ `getClockHours()`
+  3. **2D Renderer & Kairosoft Pixel UI (`src/client/`):**
+     - `Renderer2D.luau`: เรนเดอร์ดินขุด/ดินรดน้ำสีเข้มตาม `FarmPlotSync` + พืช 4 ระยะ (`Seed → Sprout → Bud → Ready`) + ประกาย `✦`
+     - `Phase1UI.luau` + `Main.client.luau`: **6-Slot Kairosoft Pixel Hotbar** (`1`–`6`/`B`), **Tabbed Modals** (General Store / Roadside / Carpenter / Town Board / Bag), และ **Stardew-Style 2D Fishing Bar Minigame** (Mouse / Space / Touch Hold)
+- **Live Playtest Verification บน Cloud Place `ฟาร์มพิกเซล` (`98744625985874`):**
+  - **บั๊กที่จับได้และแก้ทันที 2 จุด:** (1) `ItemRegistry.luau` เปลี่ยน `CropTier = 1 | 2 | 3` → `number` (Luau ไม่รองรับ numeric literal union), (2) `Phase1UI.luau` เปลี่ยน `EngineConfig.ZLayers.HUD` → `EngineConfig.ZLayers.Hud`
+  - **ผลทดสอบรอบสุดท้าย:** **0 Console Errors**, **60–239 FPS**, Hotbar ไม่ทับซ้อน HUD/ActionDock, เก็บหัวไชเท้า + ขุด/ปลูก/รดน้ำเร่งโต +35% โตสุกก่อนช่องไม่รดน้ำจริง, และมินิเกมตกปลาริมแม่น้ำฝั่งตะวันออกจับ `ปลาซิวใส (20 G)!` สำเร็จจริง!
+- **สถานะ:** ซิงค์เข้า Roblox Studio + Push ขึ้น Private GitHub Repo (`origin/main`) + อัปเดต [[00 - Home]] เรียบร้อย — พร้อมลุย **Phase 2** ต่อ!
+
+---
+
 ## 2026-12-09 (Part 5) — ขึ้น GitHub Private Repository สำหรับทำงานร่วมกับเพื่อน
 
 - สร้าง **Private Repository** บน GitHub: `https://github.com/france7556-glitch/pixel-village-cozy-market` (Branch `main`, เจ้าของบัญชี `france7556-glitch`)

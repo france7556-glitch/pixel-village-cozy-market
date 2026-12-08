@@ -88,6 +88,14 @@ function WorldTimeService:sendToPlayer(player: Player)
 	self.worldStateRemote:FireClient(player, "WorldState", self:getState())
 end
 
+function WorldTimeService:getIsRaining(): boolean
+	return self.isRaining
+end
+
+function WorldTimeService:getClockHours(): number
+	return (self.normalizedTime % 1) * 24
+end
+
 function WorldTimeService:toggleRain(): boolean
 	self.isRaining = not self.isRaining
 	self:broadcastAll()

@@ -18,6 +18,7 @@ local GridMath = require(Shared.Util.GridMath)
 local Palette8Bit = require(Shared.Config.Palette8Bit)
 local OverworldSpring = require(Shared.Maps.OverworldSpring)
 local Localization = require(Shared.Data.Localization)
+local ItemRegistry = require(Shared.Data.ItemRegistry)
 
 local SpriteFactory = require(script.Parent.SpriteFactory)
 local Camera2D = require(script.Parent.Camera2D)
@@ -69,6 +70,30 @@ type ChunkEntry = {
 	gui: GuiObject,
 }
 
+export type FarmTileRecord = {
+	tilled: boolean,
+	cropId: number?,
+	plantedAt: number?,
+	wateredUntil: number?,
+	neighborWatered: boolean?,
+	isRegrow: boolean?,
+	mutationId: number?,
+}
+
+type DynamicFarmVisual = {
+	tx: number,
+	ty: number,
+	data: FarmTileRecord,
+	soilFrame: Frame,
+	cropHolder: Frame,
+	cropImg: ImageLabel?,
+	cropLeaf: Frame,
+	cropBulb: Frame,
+	cropAccent: Frame,
+	sparkle: GuiObject,
+	phaseOffset: number,
+}
+
 type StarterCropEntry = {
 	tx: number,
 	ty: number,
@@ -93,6 +118,10 @@ export type Renderer2D = typeof(setmetatable({} :: {
 	worldLayer: Frame,
 	chunks: { ChunkEntry },
 	starterCrops: { StarterCropEntry },
+	farmVisualsByPlot: { [number]: { DynamicFarmVisual } },
+	farmDataByWorldKey: { [number]: { plotId: number, data: FarmTileRecord } },
+	syncedPlots: { [number]: boolean },
+	isRaining: boolean,
 	plotSigns: { [number]: PlotSignEntry },
 	localRig: SpriteFactory.CharacterRig,
 	localNetKey: number?,
@@ -329,6 +358,10 @@ function Renderer2D.new(playerGui: PlayerGui, localPlayer: Player): Renderer2D
 		worldLayer = worldLayer,
 		chunks = chunks,
 		starterCrops = starterCrops,
+		farmVisualsByPlot = {} :: { [number]: { DynamicFarmVisual } },
+		farmDataByWorldKey = {} :: { [number]: { plotId: number, data: FarmTileRecord } },
+		syncedPlots = {} :: { [number]: boolean },
+		isRaining = false,
 		plotSigns = plotSigns,
 		localRig = localRig,
 		localNetKey = nil,
@@ -477,6 +510,155 @@ function Renderer2D:applyPlotSync(localUserId: number, payload: { players: { Ros
 	self:_refreshPlotSignTexts()
 end
 
+function Renderer2D:setRaining(raining: boolean)
+	self.isRaining = raining
+end
+
+function Renderer2D:getFarmTileAt(tx: number, ty: number): (number?, FarmTileRecord?)
+	local entry = self.farmDataByWorldKey[ty * 256 + tx]
+	if entry then
+		return entry.plotId, entry.data
+	end
+	return nil, nil
+end
+
+local function buildDynamicFarmVisual(parent: Instance, tx: number, ty: number, data: FarmTileRecord): DynamicFarmVisual
+	-- Furrowed tilled soil overlay (darkens when watered!)
+	local soilFrame = Instance.new("Frame")
+	soilFrame.Name = "FarmSoil_" .. tostring(tx) .. "_" .. tostring(ty)
+	soilFrame.BorderSizePixel = 0
+	soilFrame.BackgroundColor3 = C.SoilTilled
+	soilFrame.Visible = false
+	soilFrame.ZIndex = EngineConfig.ZLayers.Ground + 5
+	soilFrame.Parent = parent
+
+	local soilStroke = Instance.new("UIStroke")
+	soilStroke.Color = C.OutlineDark
+	soilStroke.Thickness = 1
+	soilStroke.LineJoinMode = Enum.LineJoinMode.Miter
+	soilStroke.Parent = soilFrame
+
+	-- Subtle furrow rows inside soil
+	for i = 1, 3 do
+		local row = Instance.new("Frame")
+		row.BorderSizePixel = 0
+		row.BackgroundColor3 = C.SoilWatered
+		row.BackgroundTransparency = 0.45
+		row.Position = UDim2.fromScale(0.1, 0.14 + (i - 1) * 0.28)
+		row.Size = UDim2.fromScale(0.8, 0.12)
+		row.ZIndex = EngineConfig.ZLayers.Ground + 6
+		row.Parent = soilFrame
+	end
+
+	-- Crop holder (supports uploaded Turnip PNG + crisp pixel-grid Stardew crops for all 10 species!)
+	local cropHolder = Instance.new("Frame")
+	cropHolder.Name = "FarmCrop_" .. tostring(tx) .. "_" .. tostring(ty)
+	cropHolder.AnchorPoint = Vector2.new(0.5, 0.82)
+	cropHolder.BackgroundTransparency = 1
+	cropHolder.Visible = false
+	cropHolder.Parent = parent
+
+	local cropImg: ImageLabel? = nil
+	if data.cropId == 201 and SpriteFactory.AssetOverrides.TurnipAsset then
+		local img = Instance.new("ImageLabel")
+		img.Name = "TurnipImg"
+		img.Size = UDim2.fromScale(1, 1)
+		img.BackgroundTransparency = 1
+		img.Image = SpriteFactory.AssetOverrides.TurnipAsset
+		img.ResampleMode = Enum.ResamplerMode.Pixelated
+		img.Visible = false
+		img.Parent = cropHolder
+		cropImg = img
+	end
+
+	local cropLeaf = Instance.new("Frame")
+	cropLeaf.Name = "Leaf"
+	cropLeaf.BorderSizePixel = 1
+	cropLeaf.BorderColor3 = C.OutlineDark
+	cropLeaf.Position = UDim2.fromScale(0.28, 0.10)
+	cropLeaf.Size = UDim2.fromScale(0.44, 0.30)
+	cropLeaf.BackgroundColor3 = C.LeafBright
+	cropLeaf.Parent = cropHolder
+
+	local cropBulb = Instance.new("Frame")
+	cropBulb.Name = "Bulb"
+	cropBulb.BorderSizePixel = 1
+	cropBulb.BorderColor3 = C.OutlineDark
+	cropBulb.Position = UDim2.fromScale(0.20, 0.36)
+	cropBulb.Size = UDim2.fromScale(0.60, 0.52)
+	cropBulb.BackgroundColor3 = C.WallCream
+	cropBulb.Parent = cropHolder
+
+	local cropAccent = Instance.new("Frame")
+	cropAccent.Name = "Accent"
+	cropAccent.BorderSizePixel = 0
+	cropAccent.Position = UDim2.fromScale(0.28, 0.42)
+	cropAccent.Size = UDim2.fromScale(0.26, 0.18)
+	cropAccent.BackgroundColor3 = C.FlowerWhite
+	cropAccent.Parent = cropHolder
+
+	local sparkle = SpriteFactory.createSparkleSprite()
+	sparkle.Visible = false
+	sparkle.Parent = parent
+
+	return {
+		tx = tx,
+		ty = ty,
+		data = data,
+		soilFrame = soilFrame,
+		cropHolder = cropHolder,
+		cropImg = cropImg,
+		cropLeaf = cropLeaf,
+		cropBulb = cropBulb,
+		cropAccent = cropAccent,
+		sparkle = sparkle,
+		phaseOffset = ((tx * 17 + ty * 31) % 23) * 0.4,
+	}
+end
+
+function Renderer2D:applyFarmPlotSync(plotId: number, tilesMap: { [string]: FarmTileRecord })
+	local plot = OverworldSpring.GetPlotById(plotId)
+	if not plot then
+		return
+	end
+
+	-- Clear previous visuals & lookup keys for this plot
+	local oldList = self.farmVisualsByPlot[plotId]
+	if oldList then
+		for _, v in ipairs(oldList) do
+			self.farmDataByWorldKey[v.ty * 256 + v.tx] = nil
+			v.soilFrame:Destroy()
+			v.cropHolder:Destroy()
+			v.sparkle:Destroy()
+		end
+	end
+
+	-- Hide legacy static starter crops for this plot once live FarmPlotSync owns it
+	self.syncedPlots[plotId] = true
+	for _, sc in ipairs(self.starterCrops) do
+		local scPlot = OverworldSpring.GetPlotAtTile(sc.tx, sc.ty)
+		if scPlot and scPlot.id == plotId then
+			sc.gui.Visible = false
+			sc.sparkle.Visible = false
+		end
+	end
+
+	local newList: { DynamicFarmVisual } = {}
+	for keyStr, tileData in pairs(tilesMap) do
+		local keyNum = tonumber(keyStr)
+		if keyNum and tileData.tilled then
+			local ly = math.floor(keyNum / 16)
+			local lx = keyNum - ly * 16
+			local tx = plot.originX + lx
+			local ty = plot.originY + ly
+			local vis = buildDynamicFarmVisual(self.worldLayer, tx, ty, tileData)
+			table.insert(newList, vis)
+			self.farmDataByWorldKey[ty * 256 + tx] = { plotId = plotId, data = tileData }
+		end
+	end
+	self.farmVisualsByPlot[plotId] = newList
+end
+
 function Renderer2D:pushRemoteSnapshot(entities: { { netKey: number, x: number, y: number, dir: number, animState: number } }, nowClock: number)
 	for _, snap in ipairs(entities) do
 		if snap.netKey ~= self.localNetKey then
@@ -564,9 +746,19 @@ function Renderer2D:render(
 		end
 	end
 
-	-- 2. Render Culled Starter Turnips with cozy gentle bobbing + Kairosoft golden harvest sparkles ✦
+	-- 2. Render Culled Static Starter Turnips ONLY for unsynced plots (fallback before FarmPlotSync)
 	local cropSizePx = math.max(8, math.floor(ppt * 0.92 + 0.5))
 	for _, crop in ipairs(self.starterCrops) do
+		local cropPlot = OverworldSpring.GetPlotAtTile(crop.tx, crop.ty)
+		if cropPlot and self.syncedPlots[cropPlot.id] then
+			if crop.gui.Visible then
+				crop.gui.Visible = false
+			end
+			if crop.sparkle.Visible then
+				crop.sparkle.Visible = false
+			end
+			continue
+		end
 		if crop.tx >= minTx and crop.tx <= maxTx and crop.ty >= minTy and crop.ty <= maxTy then
 			local wx = crop.tx - 0.5
 			local wy = crop.ty - 0.35
@@ -610,6 +802,136 @@ function Renderer2D:render(
 			end
 			if crop.sparkle.Visible then
 				crop.sparkle.Visible = false
+			end
+		end
+	end
+
+	-- 2B. Render Live Server-Synced Dynamic Plot-Local Farm Tiles (Zero-Tick Growth + Watered Soil + 10 Crops!)
+	local serverNow = workspace:GetServerTimeNow()
+	local soilPad = math.max(1, math.floor(ppt * 0.06))
+	local soilPx = math.max(4, math.ceil(ppt) - soilPad * 2)
+	for _, plotList in pairs(self.farmVisualsByPlot) do
+		for _, v in ipairs(plotList) do
+			if v.tx >= minTx and v.tx <= maxTx and v.ty >= minTy and v.ty <= maxTy then
+				local sx0 = math.floor(viewW * 0.5 + ((v.tx - 1) - camPos.X) * ppt + 0.5)
+				local sy0 = math.floor(viewH * 0.5 + ((v.ty - 1) - camPos.Y) * ppt + 0.5)
+				local isWatered = self.isRaining or ((v.data.wateredUntil or 0) > serverNow)
+
+				v.soilFrame.Visible = true
+				v.soilFrame.Position = UDim2.fromOffset(sx0 + soilPad, sy0 + soilPad)
+				v.soilFrame.Size = UDim2.fromOffset(soilPx, soilPx)
+				v.soilFrame.BackgroundColor3 = if isWatered then C.SoilWatered else C.SoilTilled
+				visibleCount += 1
+
+				if v.data.cropId then
+					local cropDef = ItemRegistry.CropsByCropId[v.data.cropId]
+					local _progress, stage = ItemRegistry.computeGrowthProgress(
+						v.data.cropId,
+						v.data.plantedAt or serverNow,
+						v.data.wateredUntil or 0,
+						serverNow,
+						self.isRaining,
+						v.data.isRegrow
+					)
+					local wx = v.tx - 0.5
+					local wy = v.ty - 0.34
+					local bobPx = if stage >= 3
+						then math.sin(clockNow * 3.2 + v.phaseOffset) * (camState.pixelScale * 0.7)
+						else 0
+					local cx = viewW * 0.5 + (wx - camPos.X) * ppt
+					local cy = viewH * 0.5 + (wy - camPos.Y) * ppt + bobPx
+					local cropZ = GridMath.computeYOrderZIndex(wy)
+
+					local stageScale = if stage == 0 then 0.42 elseif stage == 1 then 0.58 elseif stage == 2 then 0.78 else 0.94
+					local sz = math.max(8, math.floor(ppt * stageScale + 0.5))
+
+					v.cropHolder.Visible = true
+					v.cropHolder.Position = UDim2.fromOffset(math.floor(cx + 0.5), math.floor(cy + 0.5))
+					v.cropHolder.Size = UDim2.fromOffset(sz, sz)
+					v.cropHolder.ZIndex = cropZ
+
+					if v.cropImg and stage >= 3 then
+						v.cropImg.Visible = true
+						v.cropImg.ZIndex = cropZ + 1
+						v.cropLeaf.Visible = false
+						v.cropBulb.Visible = false
+						v.cropAccent.Visible = false
+					else
+						if v.cropImg then
+							v.cropImg.Visible = false
+						end
+						if stage == 0 then
+							-- Tiny planted seeds
+							v.cropLeaf.Visible = false
+							v.cropAccent.Visible = false
+							v.cropBulb.Visible = true
+							v.cropBulb.Position = UDim2.fromScale(0.30, 0.55)
+							v.cropBulb.Size = UDim2.fromScale(0.40, 0.30)
+							v.cropBulb.BackgroundColor3 = Color3.fromHex("#E6C282")
+							v.cropBulb.ZIndex = cropZ + 1
+						elseif stage == 1 then
+							-- Cute green sprout
+							v.cropLeaf.Visible = true
+							v.cropBulb.Visible = false
+							v.cropAccent.Visible = false
+							v.cropLeaf.Position = UDim2.fromScale(0.28, 0.35)
+							v.cropLeaf.Size = UDim2.fromScale(0.44, 0.42)
+							v.cropLeaf.BackgroundColor3 = if cropDef then cropDef.colorLeaf else C.LeafBright
+							v.cropLeaf.ZIndex = cropZ + 1
+						else
+							-- Growing (stage 2) or Mature Crop (stage 3)!
+							v.cropLeaf.Visible = true
+							v.cropBulb.Visible = true
+							v.cropAccent.Visible = (stage >= 3)
+							v.cropLeaf.Position = UDim2.fromScale(0.28, 0.10)
+							v.cropLeaf.Size = UDim2.fromScale(0.44, 0.32)
+							v.cropLeaf.BackgroundColor3 = if cropDef then cropDef.colorLeaf else C.LeafBright
+							v.cropLeaf.ZIndex = cropZ + 2
+							v.cropBulb.Position = UDim2.fromScale(0.20, 0.36)
+							v.cropBulb.Size = UDim2.fromScale(0.60, 0.52)
+							v.cropBulb.BackgroundColor3 = if cropDef then cropDef.colorMain else C.WallCream
+							v.cropBulb.ZIndex = cropZ + 1
+							v.cropAccent.BackgroundColor3 = if cropDef then cropDef.colorAccent else C.FlowerWhite
+							v.cropAccent.ZIndex = cropZ + 2
+						end
+					end
+
+					-- Twinkling golden harvest sparkle ✦ when mature!
+					if stage >= 3 then
+						local twinkle = math.sin(clockNow * 4.2 + v.phaseOffset * 1.7)
+						if twinkle > -0.15 then
+							local spScale = 0.42 + 0.24 * math.clamp((twinkle + 0.15) / 1.15, 0, 1)
+							local spPx = math.max(8, math.floor(ppt * spScale + 0.5))
+							v.sparkle.Visible = true
+							v.sparkle.Position = UDim2.fromOffset(
+								math.floor(cx + ppt * 0.28 + 0.5),
+								math.floor(cy - ppt * 0.46 - math.abs(twinkle) * 3 + 0.5)
+							)
+							v.sparkle.Size = UDim2.fromOffset(spPx, spPx)
+							SpriteFactory.setPixelIconZIndex(v.sparkle, cropZ + 8)
+							visibleCount += 1
+						elseif v.sparkle.Visible then
+							v.sparkle.Visible = false
+						end
+					elseif v.sparkle.Visible then
+						v.sparkle.Visible = false
+					end
+
+					visibleCount += 1
+				else
+					v.cropHolder.Visible = false
+					v.sparkle.Visible = false
+				end
+			else
+				if v.soilFrame.Visible then
+					v.soilFrame.Visible = false
+				end
+				if v.cropHolder.Visible then
+					v.cropHolder.Visible = false
+				end
+				if v.sparkle.Visible then
+					v.sparkle.Visible = false
+				end
 			end
 		end
 	end

@@ -9,7 +9,8 @@ tags:
   - dashboard
   - moc
   - phase-0-done
-  - phase-1-next
+  - phase-1-done
+  - phase-2-next
 updated: 2026-12-09
 status: active
 ---
@@ -19,12 +20,12 @@ status: active
 > **แนวคิดหลัก:** เกม Roblox แนว **Cozy 8-bit Town / Tycoon แบบ Top-Down 2D แท้** (Pure `ScreenGui` + `Enum.ResamplerMode.Pixelated`) สไตล์ Stardew Valley ผสมหมู่บ้านออนไลน์ 8 ผู้เล่น/เซิร์ฟเวอร์ — *"Hands-on Craft, Automated Logistics"*
 
 > [!success] สถานะโปรเจกต์ปัจจุบัน (Current Status)
-> - **Phase 0 + UI + Art Overhaul:** ✅ **Completed & Live Playtest Verified** — ยกเครื่องภาพทั้งแมพเป็น **M1 Classic Stardew Morning** ด้วย **`pixelcore` WebGL2 → Roblox Cloud PNG Atlas (`rbxassetid://`)** + **Kairosoft Pixel UI** (0 Console Errors, 20/20 Chunks คมกริบ `2D-Img`, 60–223 FPS, ซิงค์ลง Cloud Place `ฟาร์มพิกเซล` `98744625985874` แล้ว!)
-> - **เฟสถัดไป (Next Up):** `Phase 1 — Core Cozy Farm, Fishing & ProfileStore Save`
+> - **Phase 1 (Core Cozy Farm, Fishing, Outdoor Shops & Save):** ✅ **Completed & Live Playtest Verified** — ครบ 11 โมดูล Luau (`ItemRegistry` พืช 10 + ปลา 7 + กลายพันธุ์, `DataService` ProfileStore-pattern, `FarmService` Zero-Tick + รดน้ำเร่งโต +35% + ช่วยเพื่อนรดน้ำ, `ShopService` 4 บูธ + Hot Item +40%, `FishingService` + Stardew 2D Fishing Bar Minigame, `Phase1UI` Kairosoft 6-Slot Hotbar & Modals) ผ่าน Live Playtest ด้วย **0 Console Errors, 60–239 FPS** บน Cloud Place `ฟาร์มพิกเซล` (`98744625985874`)!
+> - **เฟสถัดไป (Next Up):** `Phase 2 — Dual-Layer Market (P2P Stalls), Processing Machines, Pixel Helpers & Home Decor`
 > - **งานภาพ & UI ล่าสุด:** **M1 Classic Stardew Morning** ([[ADR-004 M1 Classic Stardew Art Style & Pixelcore Atlas Pipeline]]) คู่กับ **Kairosoft Pocket-Harvest Pixel UI** ([[ADR-003 Kairosoft-Style Pixel UI & Cloud EditableImage Auto-Fallback]])
-> - **ภาษาที่รองรับ:** 🇹🇭 ภาษาไทย + 🇬🇧 ภาษาอังกฤษ (`TH / EN` สลับเรียลไทม์บน HUD ใช้งานจริงแล้ว)
+> - **ภาษาที่รองรับ:** 🇹🇭 ภาษาไทย + 🇬🇧 ภาษาอังกฤษ (`TH / EN` สลับเรียลไทม์บน HUD + Hotbar + Modals ใช้งานจริงแล้ว)
 > - **Uploaded Roblox Atlases (`rbxassetid://`):** `world_m1_west` (`118561475550914`), `world_m1_east` (`139304438311743`), `turnip_m1` (`136926935699994`), `lantern_glow_m1` (`90456802456627`) — ไม่ง้อ `EditableImage` บน Cloud Place อีกต่อไป!
-> - **Workflow:** Hybrid (`Accepted & Active`) — โค้ดต้นฉบับ 17 โมดูล Luau (`--!strict`) ใน `d:\Robloxmap\src\` ซิงค์ตรงเข้า Roblox Studio Cloud Place (`98744625985874`) ผ่าน MCP
+> - **Workflow:** Hybrid (`Accepted & Active`) — โค้ดต้นฉบับ **23 โมดูล Luau (`--!strict`)** ใน `d:\Robloxmap\src\` ซิงค์ตรงเข้า Roblox Studio Cloud Place (`98744625985874`) ผ่าน MCP
 > - **GitHub Repository (Private Team Repo):** `https://github.com/france7556-glitch/pixel-village-cozy-market` (Branch `main`, ตั้งค่า Private สำหรับทำงานร่วมกับเพื่อน — พร้อม `.gitignore` แยก `jod/.obsidian/workspace.json` กันชนกัน)
 > - **อัปเดตล่าสุด:** ดูบันทึกการทดสอบและบั๊กที่แก้ใน [[DevLog]]
 
@@ -68,12 +69,19 @@ status: active
 - [x] อัปเกรด **Kairosoft Pocket-Harvest Pixel UI** (Visual QA Loop 4 รอบ), 12 Pure Pixel-Grid Icons และ Cloud `EditableImage` Auto-Fallback Probe ซิงค์ลง Cloud Place `98744625985874` — [[ADR-003 Kairosoft-Style Pixel UI & Cloud EditableImage Auto-Fallback]]
 - [x] ติดตั้ง **`pixelcore` v0.2.0** และยกเครื่องงานภาพทั้งแมพเป็น **M1 Classic Stardew Morning** (Bake `world_m1_west`/`east` + `turnip_m1` + `lantern_glow_m1` อัปโหลด `rbxassetid://` + อัปเกรด Paper-Doll M1 + ผ่าน Live Playtest 0 Errors) — [[ADR-004 M1 Classic Stardew Art Style & Pixelcore Atlas Pipeline]]
 
-## 🎯 เป้าหมายถัดไป — Phase 1: Core Cozy Farm, Fishing & ProfileStore Save
+## ✅ เป้าหมาย Phase 1: Core Cozy Farm, Fishing & ProfileStore Save (Completed — 2026-12-09)
 
-- [ ] ระบบ `DataService` ด้วย **ProfileStore** (Session Locking + Plot-Local Sparse Serialization Schema v1)
-- [ ] ระบบปลูก/รดน้ำ/เก็บเกี่ยวพืช 10–12 ชนิด (`FarmService`: 3 Speed Tiers + Zero-Tick Timestamp + Giant/Golden/Rainbow Mutations)
-- [ ] ระบบ **Plot-Local Grid** (`10×10 → 16×14`) และ Outdoor Counter Booths (General Store / Carpenter / Town Board)
-- [ ] มินิเกมตกปลา 6–8 ชนิดที่แม่น้ำฝั่งตะวันออก + สลับ Placeholder เป็น Asset จริงตามงบ 4–6 Atlas
+- [x] ระบบ `DataService` รูปแบบ **ProfileStore** (Session Locking `UpdateAsync` + Plot-Local Sparse Serialization Schema v1 + `Reconcile()` + Auto-save 90วิ + `BindToClose` + Graceful In-Memory Fallback ใน Studio)
+- [x] ระบบปลูก/รดน้ำ/เก็บเกี่ยวพืช 10 ชนิด (`ItemRegistry` + `FarmService`: 3 Speed Tiers 25วิ–3ชม. + Zero-Tick Timestamp + รดน้ำ/ฝนตกเร่งโต `+35%` + Golden/Giant/Rainbow Mutations + Multi-Harvest + ช่วยรดน้ำแปลงเพื่อนรับ `★ Star Stamp`)
+- [x] ระบบ **Plot-Local Grid** (`10×10 → 16×14`) และ Outdoor Counter Booths (`ShopService`: General Store + Daily Hot Item `+40%` / Roadside Stall / Carpenter Upgrades / Town Board 3 Daily Orders)
+- [x] มินิเกมตกปลา 7 ชนิดที่แม่น้ำฝั่งตะวันออก (`FishingService` + Stardew-Style 2D Fishing Bar Minigame + 6-Slot Kairosoft Hotbar & Modals ใน `Phase1UI`) — ผ่าน Live Playtest **0 Console Errors, 60–239 FPS**
+
+## 🎯 เป้าหมายถัดไป — Phase 2: Dual-Layer Market, Processing Machines, Pixel Helpers & Home Decor
+
+- [ ] **P2P Market Stalls** (8 แผงตลาดใน Town Square — ตั้งราคา `80–180%`, Market Tax `5%`, Offline Cap `6h`, ระบบซื้อ-ขายระหว่างผู้เล่นจริง)
+- [ ] **Processing Machines** (เครื่องแปรรูปผลผลิต เช่น Jam Maker, Cheese Press, Drying Rack + Well-Fed Buff จากอาหาร)
+- [ ] **Pixel Helpers (60/40 Semi-Auto)** — จ้างผู้ช่วยรดน้ำ/เก็บเกี่ยวอัตโนมัติ (จำกัด ≤ 50 Animated Entities/แปลง)
+- [ ] **Home Interior & Cozy Decor** + **Pixel Almanac UI** ครบทุกหมวดพืช/ปลา/กลายพันธุ์
 
 ---
 

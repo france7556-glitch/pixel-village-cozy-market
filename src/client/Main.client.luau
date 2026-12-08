@@ -29,6 +29,7 @@ local GridMath = require(SharedUtil:WaitForChild("GridMath"))
 local NetProtocol = require(SharedNet:WaitForChild("NetProtocol"))
 local OverworldSpring = require(SharedMaps:WaitForChild("OverworldSpring"))
 local Localization = require(SharedData:WaitForChild("Localization"))
+local ItemRegistry = require(SharedData:WaitForChild("ItemRegistry"))
 
 local ClientFolder = script.Parent
 local Engine2D = ClientFolder:WaitForChild("Engine2D")
@@ -41,6 +42,7 @@ local Lighting2DModule = require(Engine2D:WaitForChild("Lighting2D"))
 local Renderer2DModule = require(Engine2D:WaitForChild("Renderer2D"))
 local InputControllerModule = require(Controllers:WaitForChild("InputController"))
 local HudControllerModule = require(UI:WaitForChild("HudController"))
+local Phase1UIModule = require(UI:WaitForChild("Phase1UI"))
 
 -- Minimize default 3D CoreGui clutter safely
 pcall(function()
@@ -70,14 +72,46 @@ local camera2D = Camera2DModule.new(OverworldSpring.Width, OverworldSpring.Heigh
 local lighting2D = Lighting2DModule.new(screenGui)
 local inputController = InputControllerModule.new(screenGui)
 local hudController = HudControllerModule.new(playerGui, localPlayer, currentLang)
-hudController:setResources({
-	gold = 500,
-	readyCrops = 3,
-	harvested = 0,
-	starStamps = 0,
-	onlinePlayers = 1,
-	maxPlayers = EngineConfig.MaxPlayers,
+local phase1UI = Phase1UIModule.new(playerGui, currentLang, {
+	onBuySeed = function(seedId: number, qty: number)
+		remotes.ActionRequest:FireServer("BuySeed", { seedId = seedId, qty = qty })
+	end,
+	onSellItem = function(invKey: number, qty: number?)
+		remotes.ActionRequest:FireServer("SellItem", { invKey = invKey, qty = qty })
+	end,
+	onSellAll = function()
+		remotes.ActionRequest:FireServer("SellAllProduce")
+	end,
+	onDeliverOrder = function(orderIdx: number)
+		remotes.ActionRequest:FireServer("DeliverOrder", { orderIdx = orderIdx })
+	end,
+	onPurchaseUpgrade = function(kind: string)
+		remotes.ActionRequest:FireServer("PurchaseUpgrade", { kind = kind })
+	end,
+	onFinishFishing = function(sessionId: number, success: boolean)
+		remotes.ActionRequest:FireServer("FinishFishing", { sessionId = sessionId, success = success })
+	end,
 })
+
+local liveOnlinePlayers = 1
+local latestProfileRes = {
+	gold = 50,
+	plantedCount = 3,
+	produceCount = 0,
+	starStamps = 0,
+}
+
+local function pushHudResources()
+	hudController:setResources({
+		gold = latestProfileRes.gold,
+		readyCrops = latestProfileRes.plantedCount,
+		harvested = latestProfileRes.produceCount,
+		starStamps = latestProfileRes.starStamps,
+		onlinePlayers = liveOnlinePlayers,
+		maxPlayers = EngineConfig.MaxPlayers,
+	})
+end
+pushHudResources()
 
 -- Local Player State
 local defaultSpawn = OverworldSpring.Landmarks.DefaultTownSpawn
@@ -127,6 +161,8 @@ local function formatServerToast(payload: any): string
 				params.label = Localization.t(currentLang, v, labelParams)
 			elseif k == "nameKey" and typeof(v) == "string" then
 				params.name = Localization.t(currentLang, v)
+			elseif k == "mutKey" and typeof(v) == "string" then
+				params.mut = Localization.t(currentLang, v)
 			elseif typeof(v) == "string" or typeof(v) == "number" then
 				params[k] = v
 			end
@@ -228,6 +264,7 @@ local function togglePhotoMode()
 	local nextState = not camera2D:isPhotoMode()
 	camera2D:setPhotoMode(nextState)
 	hudController:setPhotoMode(nextState)
+	phase1UI:setPhotoMode(nextState)
 	inputController:setPhotoModeHidden(nextState)
 	if nextState then
 		hudController:showToast(Localization.t(currentLang, "toast.photo_mode_hint"), 2.8)
@@ -238,7 +275,36 @@ local function toggleLanguage()
 	currentLang = Localization.ToggleLanguage(currentLang)
 	renderer:setLanguage(currentLang)
 	hudController:setLanguage(currentLang)
+	phase1UI:setLanguage(currentLang)
 	hudController:showToast(Localization.t(currentLang, "toast.language_changed"), 2.2)
+end
+
+local function dispatchToolOnTile(tx: number, ty: number)
+	local tool = phase1UI:getSelectedTool()
+	if tool == "Hoe" then
+		remotes.ActionRequest:FireServer("TillTile", { tx = tx, ty = ty })
+	elseif tool == "Water" then
+		remotes.ActionRequest:FireServer("WaterTile", { tx = tx, ty = ty })
+	elseif tool == "Seed" then
+		remotes.ActionRequest:FireServer("PlantSeed", { tx = tx, ty = ty, seedId = phase1UI:getSelectedSeedId() })
+	elseif tool == "Rod" then
+		remotes.ActionRequest:FireServer("StartFishing")
+	else
+		remotes.ActionRequest:FireServer("InteractTile", { tx = tx, ty = ty })
+	end
+end
+
+local function getFacingTile(): (number, number)
+	local curTx, curTy = GridMath.worldToTile(localX, localY)
+	if localDir == EngineConfig.Directions.Up then
+		return curTx, curTy - 1
+	elseif localDir == EngineConfig.Directions.Down then
+		return curTx, curTy + 1
+	elseif localDir == EngineConfig.Directions.Left then
+		return curTx - 1, curTy
+	else
+		return curTx + 1, curTy
+	end
 end
 
 local function triggerHomeTeleport()
@@ -263,52 +329,75 @@ hudController:setCallbacks({
 -- Wire Unified Cross-Platform Input Callbacks
 inputController:setCallbacks({
 	onInteract = function()
+		if phase1UI:isModalOrMinigameOpen() then
+			return
+		end
+		local tool = phase1UI:getSelectedTool()
+		if tool == "Rod" then
+			remotes.ActionRequest:FireServer("StartFishing")
+			return
+		end
+		if tool == "Hoe" or tool == "Water" or tool == "Seed" then
+			local ftx, fty = getFacingTile()
+			dispatchToolOnTile(ftx, fty)
+			return
+		end
+
 		local tx, ty = findNearestContextTarget()
 		if tx and ty then
 			remotes.ActionRequest:FireServer("InteractTile", { tx = tx, ty = ty })
 		else
-			-- Interact with tile directly in front of player
-			local curTx, curTy = GridMath.worldToTile(localX, localY)
-			local ftx, fty = curTx, curTy
-			if localDir == EngineConfig.Directions.Up then
-				fty -= 1
-			elseif localDir == EngineConfig.Directions.Down then
-				fty += 1
-			elseif localDir == EngineConfig.Directions.Left then
-				ftx -= 1
-			else
-				ftx += 1
-			end
-			if OverworldSpring.IsInteractable(ftx, fty) then
+			local ftx, fty = getFacingTile()
+			local _, farmData = renderer:getFarmTileAt(ftx, fty)
+			if farmData and farmData.cropId then
+				remotes.ActionRequest:FireServer("HarvestTile", { tx = ftx, ty = fty })
+			elseif OverworldSpring.IsInteractable(ftx, fty) then
 				remotes.ActionRequest:FireServer("InteractTile", { tx = ftx, ty = fty })
 			end
 		end
 	end,
 
 	onWorldTap = function(screenPos: Vector2)
-		if not hasServerSpawn or camera2D:isPhotoMode() then
+		if not hasServerSpawn or camera2D:isPhotoMode() or phase1UI:isModalOrMinigameOpen() then
 			return
 		end
 		local camState = camera2D:getState()
+		local tool = phase1UI:getSelectedTool()
+		local isFarmTool = (tool == "Hoe" or tool == "Water" or tool == "Seed")
+
+		if tool == "Rod" then
+			remotes.ActionRequest:FireServer("StartFishing")
+			return
+		end
+
+		local function checkTileActionable(tx: number, ty: number): boolean
+			if isFarmTool then
+				return OverworldSpring.GetPlotAtTile(tx, ty) ~= nil
+			end
+			local _, fd = renderer:getFarmTileAt(tx, ty)
+			if fd and fd.cropId then
+				return true
+			end
+			return OverworldSpring.IsInteractable(tx, ty)
+		end
+
 		local tx, ty, isInteractable = GridMath.screenToWorldTileWithMagnetism(
 			screenPos,
 			camState.viewportSize,
 			camState.pos,
 			camState.pixelsPerTile,
-			OverworldSpring.IsInteractable,
+			checkTileActionable,
 			EngineConfig.TapMagnetismRadiusTiles
 		)
 
 		local targetX, targetY = GridMath.tileCenterToWorld(tx, ty)
 		local dist = Vector2.new(targetX - localX, targetY - localY).Magnitude
 
-		if isInteractable and dist <= 2.8 then
-			-- Immediate interact when within reach
-			remotes.ActionRequest:FireServer("InteractTile", { tx = tx, ty = ty })
+		if isInteractable and dist <= 3.2 then
+			dispatchToolOnTile(tx, ty)
 			walkTargetWorld = nil
 			pendingInteractTile = nil
 		else
-			-- Smooth tap-to-walk (and auto-interact upon arrival if interactable)
 			walkTargetWorld = Vector2.new(targetX, targetY)
 			pendingInteractTile = if isInteractable then { tx = tx, ty = ty } else nil
 		end
@@ -326,14 +415,12 @@ remotes.PlotSync.OnClientEvent:Connect(function(kind: any, payload: any)
 	if kind == "PlotSync" and typeof(payload) == "table" then
 		renderer:applyPlotSync(localPlayer.UserId, payload)
 		local count = if typeof(payload.players) == "table" then #payload.players else 1
-		hudController:setResources({
-			gold = 500,
-			readyCrops = 3,
-			harvested = 0,
-			starStamps = 0,
-			onlinePlayers = math.max(1, count),
-			maxPlayers = EngineConfig.MaxPlayers,
-		})
+		liveOnlinePlayers = math.max(1, count)
+		pushHudResources()
+	elseif kind == "FarmPlotSync" and typeof(payload) == "table" then
+		if typeof(payload.plotId) == "number" and typeof(payload.tiles) == "table" then
+			renderer:applyFarmPlotSync(payload.plotId, payload.tiles)
+		end
 	end
 end)
 
@@ -344,6 +431,20 @@ remotes.WorldState.OnClientEvent:Connect(function(kind: any, payload: any)
 		worldDayLength = payload.dayLengthSeconds or worldDayLength
 		worldIsRaining = (payload.isRaining == true)
 		lighting2D:setAtmosphere(worldNormalizedTime, worldIsRaining)
+		renderer:setRaining(worldIsRaining)
+	elseif kind == "ProfileSync" and typeof(payload) == "table" then
+		phase1UI:applyProfileSync(payload)
+		latestProfileRes.gold = payload.gold or latestProfileRes.gold
+		latestProfileRes.plantedCount = payload.plantedCount or latestProfileRes.plantedCount
+		latestProfileRes.produceCount = payload.produceCount or latestProfileRes.produceCount
+		latestProfileRes.starStamps = payload.starStamps or latestProfileRes.starStamps
+		pushHudResources()
+	elseif kind == "OpenUI" and typeof(payload) == "table" and typeof(payload.kind) == "string" then
+		phase1UI:openModal(payload.kind)
+	elseif kind == "FishingStart" and typeof(payload) == "table" then
+		walkTargetWorld = nil
+		pendingInteractTile = nil
+		phase1UI:startFishing(payload)
 	elseif kind == "ForcePosition" and typeof(payload) == "table" then
 		if typeof(payload.x) == "number" and typeof(payload.y) == "number" then
 			localX = payload.x
@@ -387,9 +488,10 @@ RunService.RenderStepped:Connect(function(dt: number)
 	worldNormalizedTime = (worldNormalizedTime + safeDt / math.max(worldDayLength, 1)) % 1
 	lighting2D:setAtmosphere(worldNormalizedTime, worldIsRaining)
 
-	-- 2. Update Unified Input & Movement Prediction (wait until first Server ForcePosition to prevent spawn desync)
+	-- 2. Update Unified Input, Fishing Minigame & Movement Prediction
+	phase1UI:update(safeDt)
 	inputController:update(safeDt)
-	if hasServerSpawn then
+	if hasServerSpawn and not phase1UI:isModalOrMinigameOpen() then
 		local moveVec = inputController:getMoveVector()
 
 		if moveVec.Magnitude > 0.05 then
@@ -399,8 +501,8 @@ RunService.RenderStepped:Connect(function(dt: number)
 		elseif walkTargetWorld then
 			local toTarget = walkTargetWorld - Vector2.new(localX, localY)
 			local dist = toTarget.Magnitude
-			if pendingInteractTile and dist <= 1.65 then
-				remotes.ActionRequest:FireServer("InteractTile", pendingInteractTile)
+			if pendingInteractTile and dist <= 1.85 then
+				dispatchToolOnTile(pendingInteractTile.tx, pendingInteractTile.ty)
 				walkTargetWorld = nil
 				pendingInteractTile = nil
 			elseif dist <= EngineConfig.TapWalkArrivalTiles then
