@@ -25,6 +25,7 @@ status: active
 > - **ภาษาที่รองรับ:** 🇹🇭 ภาษาไทย + 🇬🇧 ภาษาอังกฤษ (`TH / EN` สลับเรียลไทม์บน HUD ใช้งานจริงแล้ว)
 > - **Uploaded Roblox Atlases (`rbxassetid://`):** `world_m1_west` (`118561475550914`), `world_m1_east` (`139304438311743`), `turnip_m1` (`136926935699994`), `lantern_glow_m1` (`90456802456627`) — ไม่ง้อ `EditableImage` บน Cloud Place อีกต่อไป!
 > - **Workflow:** Hybrid (`Accepted & Active`) — โค้ดต้นฉบับ 17 โมดูล Luau (`--!strict`) ใน `d:\Robloxmap\src\` ซิงค์ตรงเข้า Roblox Studio Cloud Place (`98744625985874`) ผ่าน MCP
+> - **GitHub Repository (Private Team Repo):** `https://github.com/france7556-glitch/pixel-village-cozy-market` (Branch `main`, ตั้งค่า Private สำหรับทำงานร่วมกับเพื่อน — พร้อม `.gitignore` แยก `jod/.obsidian/workspace.json` กันชนกัน)
 > - **อัปเดตล่าสุด:** ดูบันทึกการทดสอบและบั๊กที่แก้ใน [[DevLog]]
 
 ---

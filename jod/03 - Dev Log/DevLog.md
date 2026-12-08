@@ -17,6 +17,14 @@ status: active
 
 ---
 
+## 2026-12-09 (Part 5) — ขึ้น GitHub Private Repository สำหรับทำงานร่วมกับเพื่อน
+
+- สร้าง **Private Repository** บน GitHub: `https://github.com/france7556-glitch/pixel-village-cozy-market` (Branch `main`, เจ้าของบัญชี `france7556-glitch`)
+- ตั้งค่า `.gitignore` สำหรับการทำงานเป็นทีม (ตัด `pixelcore-0.2.0/` ที่ซ้ำซ้อนและ `jod/.obsidian/workspace.json` กัน Merge Conflict เวลาเปิด Obsidian พร้อมกัน แต่เก็บโน้ตใน `jod/`, โค้ด `src/`, `pixelcore-lab/`, และ `.agents/skills/pixelcore/` ครบทุกไฟล์)
+- เพิ่มคู่มือการทำงานร่วมกัน (Clone, Obsidian Vault, Git Branch Workflow, Pixelcore Render Command, Roblox Cloud Asset IDs) ใน `README.md`
+
+---
+
 ## 2026-12-09 (Part 4) — ยกเครื่องงานภาพทั้งแมพเป็น M1 Classic Stardew Morning (Pixelcore → Roblox Cloud `rbxassetid://`)
 
 - **ล็อกการตัดสินใจ:** ผู้ใช้เลือก **แบบ 1 (`M1 — Classic Stardew Morning`)** บันทึกเป็น [[ADR-004 M1 Classic Stardew Art Style & Pixelcore Atlas Pipeline]]
